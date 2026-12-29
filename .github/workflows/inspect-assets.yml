@@ -1,8 +1,10 @@
-name: Inspect Super Ace Scratch assets
+name: Merge and inspect Super Ace Scratch archives
 
 on:
   push:
     paths:
+      - 'super-ace-49-part1-of-2.zip'
+      - 'super-ace-49-part2-of-2.zip'
       - '2026-12-28-slot113-super-ace-scratch-439-public-client-complete-assets.zip'
       - '.github/workflows/inspect-assets.yml'
   workflow_dispatch:
@@ -11,38 +13,108 @@ permissions:
   contents: read
 
 jobs:
-  inspect:
+  merge-inspect:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-      - name: Extract and inspect ZIP
+      - uses: actions/checkout@v4
+
+      - name: Validate and merge both archives
         shell: bash
         run: |
           set -euo pipefail
-          ZIP='2026-12-28-slot113-super-ace-scratch-439-public-client-complete-assets.zip'
-          test -s "$ZIP"
-          mkdir -p extracted
-          unzip -q "$ZIP" -d extracted
-          {
-            echo "ZIP: $ZIP"
-            echo "Extracted files: $(find extracted -type f | wc -l)"
-            echo
-            echo "Top-level entries:"
-            find extracted -mindepth 1 -maxdepth 2 -printf '%y %p\n' | sort | head -300
-            echo
-            echo "HTML files:"
-            find extracted -type f -iname '*.html' | sort
-            echo
-            echo "JavaScript files:"
-            find extracted -type f \( -iname '*.js' -o -iname '*.mjs' \) | sort | head -300
-          } > asset-inspection.txt
-          cat asset-inspection.txt
-      - name: Upload extracted assets and report
+          python3 <<'PY'
+          import zipfile, hashlib, pathlib, shutil
+          from collections import Counter
+
+          root = pathlib.Path.cwd()
+          parts = [
+              root / "super-ace-49-part1-of-2.zip",
+              root / "super-ace-49-part2-of-2.zip",
+          ]
+          full = root / "2026-12-28-slot113-super-ace-scratch-439-public-client-complete-assets.zip"
+          for p in parts + [full]:
+              if not p.is_file() or p.stat().st_size == 0:
+                  raise SystemExit(f"Missing/empty archive: {p.name}")
+              if not zipfile.is_zipfile(p):
+                  raise SystemExit(f"Invalid ZIP archive: {p.name}")
+
+          out = root / "merged-super-ace-scratch-439"
+          conflicts = out / "_conflicts"
+          out.mkdir()
+          seen = {}
+          counts = Counter()
+          report = []
+          for archive in parts:
+              with zipfile.ZipFile(archive) as z:
+                  bad = z.testzip()
+                  if bad:
+                      raise SystemExit(f"CRC failure in {archive.name}: {bad}")
+                  for info in z.infolist():
+                      if info.is_dir():
+                          continue
+                      name = pathlib.PurePosixPath(info.filename)
+                      if name.is_absolute() or ".." in name.parts:
+                          raise SystemExit(f"Unsafe path in {archive.name}: {info.filename}")
+                      data = z.read(info)
+                      digest = hashlib.sha256(data).hexdigest()
+                      key = name.as_posix()
+                      if key in seen:
+                          if seen[key][0] == digest:
+                              counts["identical_duplicates"] += 1
+                              continue
+                          counts["conflicting_duplicates"] += 1
+                          target = conflicts / archive.stem / pathlib.Path(*name.parts)
+                          target.parent.mkdir(parents=True, exist_ok=True)
+                          target.write_bytes(data)
+                          report.append(f"CONFLICT {key} also in {archive.name}; preserved at {target.relative_to(out)}")
+                          continue
+                      target = out / pathlib.Path(*name.parts)
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      target.write_bytes(data)
+                      seen[key] = (digest, archive.name)
+                      counts["files"] += 1
+                      counts["bytes"] += len(data)
+
+          with zipfile.ZipFile(full) as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit(f"CRC failure in complete-assets archive: {bad}")
+              full_names = {i.filename for i in z.infolist() if not i.is_dir()}
+          merged_names = set(seen)
+          report += [
+              f"Part 1: {parts[0].stat().st_size} bytes",
+              f"Part 2: {parts[1].stat().st_size} bytes",
+              f"Merged unique files: {counts['files']}",
+              f"Merged bytes: {counts['bytes']}",
+              f"Identical duplicates skipped: {counts['identical_duplicates']}",
+              f"Conflicting duplicates preserved separately: {counts['conflicting_duplicates']}",
+              f"Complete-assets archive files: {len(full_names)}",
+              f"Files present in complete-assets but not merged parts: {len(full_names - merged_names)}",
+              f"Files present in merged parts but not complete-assets: {len(merged_names - full_names)}",
+              "",
+              "MISSING FROM PART MERGE:",
+              *sorted(full_names - merged_names),
+              "",
+              "EXTRA IN PART MERGE:",
+              *sorted(merged_names - full_names),
+              "",
+              "CONFLICT DETAILS:",
+              *report[:],
+          ]
+          (root / "merge-inspection.txt").write_text("\n".join(report), encoding="utf-8")
+          with zipfile.ZipFile(root / "merged-super-ace-scratch-439.zip", "w", zipfile.ZIP_DEFLATED) as z:
+              for p in out.rglob("*"):
+                  if p.is_file():
+                      z.write(p, p.relative_to(out).as_posix())
+          print("\n".join(report))
+          PY
+
+      - name: Upload merged archive and inspection report
         uses: actions/upload-artifact@v4
         with:
-          name: extracted-super-ace-assets
+          name: merged-super-ace-scratch-439
           path: |
-            extracted/
-            asset-inspection.txt
+            merged-super-ace-scratch-439.zip
+            merged-super-ace-scratch-439/
+            merge-inspection.txt
           retention-days: 7
