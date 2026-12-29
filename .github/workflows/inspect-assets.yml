@@ -128,8 +128,8 @@ jobs:
                   out.append(f"- {token}: {len(matches)} match(es)")
                   out.extend(f"  - {n}" for n in matches[:20])
               out.append("")
-          pathlib.Path("framework-dependency-audit.md").write_text("\\n".join(out), encoding="utf-8")
-          print("\\n".join(out))
+          pathlib.Path("framework-dependency-audit.md").write_text("\n".join(out), encoding="utf-8")
+          print("\n".join(out))
           PY
 
       - name: Upload merged archive and inspection report
