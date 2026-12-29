@@ -109,6 +109,29 @@ jobs:
           print("\n".join(report))
           PY
 
+      - name: Audit framework dependencies in both captures
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import zipfile, pathlib
+          root = pathlib.Path.cwd()
+          archives = [root / "super-ace-49-part1-of-2.zip", root / "super-ace-49-part2-of-2.zip", root / "2026-12-28-slot113-super-ace-scratch-439-public-client-complete-assets.zip"]
+          expected = ["aeon-framework/scripts/utils/fflate.min.5fd4f.js", "assets/versions.json", "assets/aeon-script/", "assets/aeon-loading/", "src/chunks/bundle."]
+          out = ["# Super Ace framework dependency audit", ""]
+          for archive in archives:
+              with zipfile.ZipFile(archive) as z:
+                  names = [i.filename for i in z.infolist() if not i.is_dir()]
+              out += [f"## {archive.name}", f"File entries: {len(names)}"]
+              for token in expected:
+                  matches = [n for n in names if token in n]
+                  out.append(f"- {token}: {len(matches)} match(es)")
+                  out.extend(f"  - {n}" for n in matches[:20])
+              out.append("")
+          pathlib.Path("framework-dependency-audit.md").write_text("\\n".join(out), encoding="utf-8")
+          print("\\n".join(out))
+          PY
+
       - name: Upload merged archive and inspection report
         uses: actions/upload-artifact@v4
         with:
@@ -117,4 +140,5 @@ jobs:
             merged-super-ace-scratch-439.zip
             merged-super-ace-scratch-439/
             merge-inspection.txt
+            framework-dependency-audit.md
           retention-days: 7
