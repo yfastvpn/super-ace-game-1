@@ -1,0 +1,48 @@
+name: Inspect Super Ace Scratch assets
+
+on:
+  push:
+    paths:
+      - '2026-12-28-slot113-super-ace-scratch-439-public-client-complete-assets.zip'
+      - '.github/workflows/inspect-assets.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Extract and inspect ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP='2026-12-28-slot113-super-ace-scratch-439-public-client-complete-assets.zip'
+          test -s "$ZIP"
+          mkdir -p extracted
+          unzip -q "$ZIP" -d extracted
+          {
+            echo "ZIP: $ZIP"
+            echo "Extracted files: $(find extracted -type f | wc -l)"
+            echo
+            echo "Top-level entries:"
+            find extracted -mindepth 1 -maxdepth 2 -printf '%y %p\n' | sort | head -300
+            echo
+            echo "HTML files:"
+            find extracted -type f -iname '*.html' | sort
+            echo
+            echo "JavaScript files:"
+            find extracted -type f \( -iname '*.js' -o -iname '*.mjs' \) | sort | head -300
+          } > asset-inspection.txt
+          cat asset-inspection.txt
+      - name: Upload extracted assets and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: extracted-super-ace-assets
+          path: |
+            extracted/
+            asset-inspection.txt
+          retention-days: 7
